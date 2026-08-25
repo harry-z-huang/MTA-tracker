@@ -1,0 +1,29 @@
+{
+  "name": "mta-live-tracker",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev:server": "node --watch server/index.js",
+    "dev:web": "vite",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@mapbox/polyline": "^1.2.1",
+    "adm-zip": "^0.5.16",
+    "csv-parse": "^5.6.0",
+    "express": "^5.1.0",
+    "gtfs-realtime-bindings": "^1.1.1",
+    "maplibre-gl": "^5.6.1",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.7.0",
+    "concurrently": "^9.2.1",
+    "vite": "^7.1.3"
+  }
+}
