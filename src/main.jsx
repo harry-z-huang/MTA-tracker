@@ -28,9 +28,8 @@ function useLiveTrains() {
   }
   useEffect(() => {
     refresh()
-    const startupRefresh = setTimeout(refresh, 2000)
     const timer = setInterval(refresh, 5000)
-    return () => { clearTimeout(startupRefresh); clearInterval(timer) }
+    return () => clearInterval(timer)
   }, [])
   return { ...data, loading, error, refresh }
 }
