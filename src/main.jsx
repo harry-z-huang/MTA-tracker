@@ -50,9 +50,10 @@ function Map({ trains, selected, onSelect }) {
       const arrowCanvas = document.createElement('canvas')
       arrowCanvas.width = 64; arrowCanvas.height = 64
       const arrowContext = arrowCanvas.getContext('2d')
-      arrowContext.fillStyle = '#ffffff'
-      arrowContext.beginPath(); arrowContext.moveTo(32, 1); arrowContext.lineTo(24, 15); arrowContext.lineTo(40, 15); arrowContext.closePath(); arrowContext.fill()
-      map.addImage('motion-ring', arrowContext.getImageData(0, 0, 64, 64), { pixelRatio: 2 })
+      arrowContext.beginPath(); arrowContext.moveTo(32, 1); arrowContext.lineTo(21, 19); arrowContext.lineTo(43, 19); arrowContext.closePath()
+      arrowContext.fillStyle = '#07101d'; arrowContext.fill()
+      arrowContext.strokeStyle = '#ffffff'; arrowContext.lineWidth = 4; arrowContext.lineJoin = 'round'; arrowContext.stroke()
+      map.addImage('direction-arrow', arrowContext.getImageData(0, 0, 64, 64), { pixelRatio: 2 })
       Promise.all([
         fetch('/api/network').then(response => response.json()),
         fetch('/api/stations').then(response => response.json()),
@@ -75,7 +76,7 @@ function Map({ trains, selected, onSelect }) {
       map.addLayer({ id: 'train-hit-targets', type: 'circle', source: 'trains', paint: { 'circle-radius':['interpolate',['linear'],['zoom'],9,14,14,20], 'circle-color':'#000', 'circle-opacity':0 } })
       map.addLayer({ id: 'train-halo', type: 'circle', source: 'trains', paint: { 'circle-radius': ['interpolate',['linear'],['zoom'],9,7,14,13], 'circle-color':'#fff', 'circle-opacity':.9 } })
       map.addLayer({ id: 'train-dots', type: 'circle', source: 'trains', paint: { 'circle-radius':['interpolate',['linear'],['zoom'],9,5,14,10], 'circle-color':['get','color'], 'circle-stroke-color':'#07101d', 'circle-stroke-width':1 } })
-      map.addLayer({ id: 'train-direction', type: 'symbol', source: 'trains', filter:['==',['get','hasMotion'],true], layout: { 'icon-image':'motion-ring', 'icon-size':['interpolate',['linear'],['zoom'],9,.72,14,1.15], 'icon-rotate':['get','motionBearing'], 'icon-rotation-alignment':'map', 'icon-allow-overlap':true, 'icon-ignore-placement':true } })
+      map.addLayer({ id: 'train-direction', type: 'symbol', source: 'trains', filter:['==',['get','hasDirection'],true], layout: { 'icon-image':'direction-arrow', 'icon-size':['interpolate',['linear'],['zoom'],9,.8,14,1.2], 'icon-rotate':['get','directionBearing'], 'icon-rotation-alignment':'map', 'icon-allow-overlap':true, 'icon-ignore-placement':true } })
       map.addLayer({ id: 'train-labels', type: 'symbol', source: 'trains', minzoom: 11.5, layout: { 'text-field':['get','route'], 'text-size':11, 'text-font':['Open Sans Bold'], 'text-allow-overlap':true }, paint: { 'text-color':['get','textColor'] } })
       const clickableLayers = ['train-hit-targets', 'train-dots', 'train-direction', 'train-labels']
       const chooseTrain = e => {

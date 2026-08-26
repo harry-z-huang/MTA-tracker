@@ -3,8 +3,7 @@ import AdmZip from 'adm-zip'
 import { parse } from 'csv-parse/sync'
 import { FEEDS, ROUTE_COLORS, STATIC_GTFS } from './config.js'
 
-const state = { stations: new Map(), stationPoints: { type: 'FeatureCollection', features: [] }, routes: [], routeSegments: new Map(), network: { type: 'FeatureCollection', features: [] }, loadedAt: 0, error: null }
-const trainMotion = new Map()
+const state = { stations: new Map(), stationPoints: { type: 'FeatureCollection', features: [] }, routes: [], trips: new Map(), tripStops: new Map(), shapeSegments: new Map(), routeDirectionSegments: new Map(), network: { type: 'FeatureCollection', features: [] }, loadedAt: 0, error: null }
 
 function textFile(zip, name) {
   const entry = zip.getEntry(name)
@@ -41,6 +40,7 @@ export async function loadStaticData() {
     const stops = textFile(zip, 'stops.txt')
     const routes = textFile(zip, 'routes.txt')
     const trips = textFile(zip, 'trips.txt')
+    const stopTimes = textFile(zip, 'stop_times.txt')
     const shapes = textFile(zip, 'shapes.txt')
     state.stations = new Map(stops.map(stop => [stop.stop_id, {
       id: stop.stop_id,
@@ -62,6 +62,25 @@ export async function loadStaticData() {
       name: route.route_long_name || route.route_short_name,
       color: `#${route.route_color || ROUTE_COLORS[route.route_id]?.slice(1) || '808183'}`,
     }))
+    state.trips = new Map()
+    for (const trip of trips) {
+      const details = {
+        id: trip.trip_id,
+        directionId: trip.direction_id === '' ? null : Number(trip.direction_id),
+        headsign: trip.trip_headsign || null,
+        shapeId: trip.shape_id || null,
+      }
+      state.trips.set(trip.trip_id, details)
+      // Realtime IDs omit the schedule-version/service prefix used by static GTFS.
+      const realtimeId = trip.trip_id.match(/(\d{6}_.+)$/)?.[1]
+      if (realtimeId) state.trips.set(realtimeId, details)
+    }
+    state.tripStops = new Map()
+    for (const stopTime of stopTimes) {
+      if (!state.tripStops.has(stopTime.trip_id)) state.tripStops.set(stopTime.trip_id, [])
+      state.tripStops.get(stopTime.trip_id).push({ stopId: stopTime.stop_id, sequence: Number(stopTime.stop_sequence) })
+    }
+    for (const tripStops of state.tripStops.values()) tripStops.sort((a, b) => a.sequence - b.sequence)
     const shapeRoutes = new Map(trips.map(trip => [trip.shape_id, trip.route_id]))
     const shapePoints = new Map()
     for (const point of shapes) {
@@ -76,25 +95,23 @@ export async function loadStaticData() {
         return { type: 'Feature', properties: { route, color: ROUTE_COLORS[route] || '#687383' }, geometry: { type: 'LineString', coordinates } }
       }),
     }
-    state.routeSegments = new Map()
-    for (const feature of state.network.features) {
-      const route = feature.properties.route
-      if (!state.routeSegments.has(route)) state.routeSegments.set(route, [])
-      const coordinates = feature.geometry.coordinates
+    state.shapeSegments = new Map()
+    state.routeDirectionSegments = new Map()
+    for (const [shapeId, points] of shapePoints) {
+      const coordinates = points.sort((a, b) => a.sequence - b.sequence).map(point => point.coordinate)
+      const segments = []
       for (let index = 1; index < coordinates.length; index += 1) {
         const from = { lon: coordinates[index - 1][0], lat: coordinates[index - 1][1] }
         const to = { lon: coordinates[index][0], lat: coordinates[index][1] }
-        // Judge the local track direction from balanced points just before and after
-        // the train's nearest segment, rather than from the exact microscopic edge.
-        let before = index - 1
-        let after = index
-        const segmentStart = { lon: coordinates[index - 1][0], lat: coordinates[index - 1][1] }
-        const segmentEnd = { lon: coordinates[index][0], lat: coordinates[index][1] }
-        while (before > 0 && distanceMeters({ lon: coordinates[before][0], lat: coordinates[before][1] }, segmentStart) < 100) before -= 1
-        while (after < coordinates.length - 1 && distanceMeters(segmentEnd, { lon: coordinates[after][0], lat: coordinates[after][1] }) < 100) after += 1
-        const tangentFrom = { lon: coordinates[before][0], lat: coordinates[before][1] }
-        const tangentTo = { lon: coordinates[after][0], lat: coordinates[after][1] }
-        state.routeSegments.get(route).push({ from, to, bearing: bearingDegrees(tangentFrom, tangentTo) })
+        if (distanceMeters(from, to) > 0) segments.push({ from, to, bearing: bearingDegrees(from, to) })
+      }
+      state.shapeSegments.set(shapeId, segments)
+      const route = shapeRoutes.get(shapeId)
+      const direction = shapeId.match(/[._]([NS])(?:\d|$)/)?.[1]
+      if (route && direction) {
+        const key = `${route}:${direction}`
+        if (!state.routeDirectionSegments.has(key)) state.routeDirectionSegments.set(key, [])
+        state.routeDirectionSegments.get(key).push(...segments)
       }
     }
     state.loadedAt = Date.now()
@@ -130,13 +147,22 @@ function epoch(value) {
   return Number(value)
 }
 
-function trainDirection(vehicle) {
+function staticTrip(vehicle) {
+  return state.trips.get(vehicle.trip?.tripId) || null
+}
+
+function trainDirection(vehicle, trip) {
   const stopDirection = vehicle.stopId?.match(/([NS])$/)?.[1]
   const tripDirection = vehicle.trip?.tripId?.match(/[._]([NS])(?:\d|$)/)?.[1]
   const code = stopDirection || tripDirection
-  if (code === 'N') return { name: 'Northbound', code: 'N', bearing: 0 }
-  if (code === 'S') return { name: 'Southbound', code: 'S', bearing: 180 }
-  return { name: vehicle.trip.directionId === 0 ? 'Direction 0' : 'Direction 1', code: '•', bearing: 0 }
+  const directionId = trip?.directionId ?? vehicle.trip?.directionId
+  const serviceDirection = code === 'N' ? 'Northbound' : code === 'S' ? 'Southbound' : directionId === 0 ? 'Direction 0' : directionId === 1 ? 'Direction 1' : 'Direction unknown'
+  return {
+    name: trip?.headsign ? `${serviceDirection} · toward ${trip.headsign}` : serviceDirection,
+    code: code || null,
+    headsign: trip?.headsign || null,
+    directionId: directionId ?? null,
+  }
 }
 
 function readEntity(entity, feedName) {
@@ -147,14 +173,19 @@ function readEntity(entity, feedName) {
   const lat = position?.latitude || stop?.lat
   const lon = position?.longitude || stop?.lon
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
-  const direction = trainDirection(vehicle)
+  const trip = staticTrip(vehicle)
+  const direction = trainDirection(vehicle, trip)
   return {
     id: vehicle.vehicle?.id || entity.id,
     tripId: vehicle.trip.tripId || entity.id,
     route: vehicle.trip.routeId,
     direction: direction.name,
     directionCode: direction.code,
-    directionBearing: direction.bearing,
+    directionId: direction.directionId,
+    headsign: direction.headsign,
+    shapeId: trip?.shapeId || null,
+    staticTripId: trip?.id || null,
+    currentStopSequence: vehicle.currentStopSequence ?? null,
     status: ['Incoming at', 'Stopped at', 'In transit to'][vehicle.currentStatus] || 'In service',
     stopId: vehicle.stopId || null,
     stopName: stop?.name || vehicle.stopId || 'Unknown stop',
@@ -183,10 +214,6 @@ function bearingDegrees(from, to) {
   return (degrees(Math.atan2(y, x)) + 360) % 360
 }
 
-function angularDifference(first, second) {
-  return Math.abs(((first - second + 540) % 360) - 180)
-}
-
 function pointToSegmentDistance(point, segment) {
   // A local equirectangular projection is sufficiently accurate over one subway segment.
   const lonScale = Math.cos(point.lat * Math.PI / 180)
@@ -201,55 +228,42 @@ function pointToSegmentDistance(point, segment) {
   return Math.hypot(ax + fraction * dx, ay + fraction * dy)
 }
 
-function routeAlignedBearing(train, observedBearing) {
-  const segments = state.routeSegments.get(train.route) || []
+function nearestSegmentBearing(train, segments) {
+  let nearest = null
   let nearestDistance = Infinity
-  let candidates = []
   for (const segment of segments) {
-    // Avoid expensive projection math for segments nowhere near the train.
     if (Math.max(segment.from.lat, segment.to.lat) < train.lat - .02 || Math.min(segment.from.lat, segment.to.lat) > train.lat + .02 ||
         Math.max(segment.from.lon, segment.to.lon) < train.lon - .025 || Math.min(segment.from.lon, segment.to.lon) > train.lon + .025) continue
     const distance = pointToSegmentDistance(train, segment)
-    if (distance < nearestDistance - .00005) {
-      nearestDistance = distance
-      candidates = [segment]
-    } else if (distance <= nearestDistance + .00005) {
-      candidates.push(segment)
-    }
+    if (distance < nearestDistance) { nearestDistance = distance; nearest = segment }
   }
-  if (!candidates.length) return observedBearing
-  let best = observedBearing
-  let smallestTurn = Infinity
-  for (const segment of candidates) {
-    const forward = segment.bearing
-    for (const heading of [forward, (forward + 180) % 360]) {
-      const turn = angularDifference(heading, observedBearing)
-      if (turn < smallestTurn) { smallestTurn = turn; best = heading }
-    }
-  }
-  return best
+  return nearest?.bearing ?? null
 }
 
-function addMotionVectors(trains) {
-  const seen = new Set()
-  const now = Date.now()
-  for (const train of trains) {
-    const key = `${train.feed}:${train.id}`
-    const previous = trainMotion.get(key)
-    let motionBearing = previous?.bearing ?? null
-    const moved = previous ? distanceMeters(previous, train) : 0
-    // Reject coordinate jitter and discontinuities that would produce misleading arrows.
-    if (previous && moved >= 25 && moved <= 5000) {
-      const observedBearing = bearingDegrees(previous, train)
-      motionBearing = routeAlignedBearing(train, observedBearing)
-    }
-    train.motionBearing = motionBearing
-    train.hasMotion = motionBearing !== null
-    trainMotion.set(key, { lat: train.lat, lon: train.lon, bearing: motionBearing, seenAt: now })
-    seen.add(key)
+function scheduledBearing(train) {
+  const shapeBearing = nearestSegmentBearing(train, state.shapeSegments.get(train.shapeId) || [])
+  if (shapeBearing !== null) return shapeBearing
+
+  const stops = state.tripStops.get(train.staticTripId) || []
+  let index = train.currentStopSequence === null ? -1 : stops.findIndex(stop => stop.sequence === train.currentStopSequence)
+  if (index < 0 && train.stopId) index = stops.findIndex(stop => stop.stopId === train.stopId)
+  if (index >= 0 && stops.length >= 2) {
+    const fromIndex = index < stops.length - 1 ? index : index - 1
+    const from = findStation(stops[fromIndex]?.stopId)
+    const to = findStation(stops[fromIndex + 1]?.stopId)
+    if (from && to) return bearingDegrees(from, to)
   }
-  for (const [key, value] of trainMotion) {
-    if (!seen.has(key) && now - value.seenAt > 30 * 60 * 1000) trainMotion.delete(key)
+
+  // Special and schedule-mismatched trips still carry the MTA N/S code. Use it
+  // to select only route shapes traveling in that service direction.
+  return nearestSegmentBearing(train, state.routeDirectionSegments.get(`${train.route}:${train.directionCode}`) || [])
+}
+
+function addDirectionVectors(trains) {
+  for (const train of trains) {
+    const directionBearing = scheduledBearing(train)
+    train.directionBearing = directionBearing
+    train.hasDirection = directionBearing !== null
   }
   return trains
 }
@@ -266,6 +280,6 @@ export async function liveTrains() {
   const results = await Promise.allSettled(FEEDS.map(fetchFeed))
   const trains = results.flatMap(result => result.status === 'fulfilled' ? result.value : [])
   const errors = results.filter(result => result.status === 'rejected').map(result => result.reason.message)
-  const unique = addMotionVectors([...new Map(trains.map(train => [`${train.feed}:${train.id}`, train])).values()])
+  const unique = addDirectionVectors([...new Map(trains.map(train => [`${train.feed}:${train.id}`, train])).values()])
   return { trains: unique, errors, updatedAt: Date.now() }
 }
