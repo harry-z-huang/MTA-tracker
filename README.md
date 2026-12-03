@@ -2,6 +2,10 @@
 
 A live, visual tracker for NYC subway trains. It combines the MTA's GTFS-Realtime vehicle feeds with its static subway stop data and plots every currently reported train on an interactive MapLibre map.
 
+![Full system view with the route filter](docs/screenshots/overview.jpg)
+
+![Zoomed in on Manhattan, Brooklyn and Queens](docs/screenshots/zoomed.jpg)
+
 ## Run locally
 
 Requires Node.js 20 or newer.
