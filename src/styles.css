@@ -6,6 +6,7 @@ button { font:inherit; }
 main,.map { width:100vw; height:100vh; }
 .map { position:absolute; inset:0; }
 .map::after { content:''; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at 55% 48%,transparent 30%,rgba(4,8,15,.22) 100%); }
+.map-loading { display:grid; place-items:center; color:#8b97aa; font:600 13px 'DM Sans',sans-serif; letter-spacing:.04em; }
 .topbar { position:absolute; top:0; left:0; right:0; height:82px; display:flex; align-items:center; justify-content:space-between; padding:0 28px; background:linear-gradient(180deg,rgba(5,9,17,.96),rgba(5,9,17,.78) 70%,transparent); pointer-events:none; }
 .brand,.refresh { pointer-events:auto; }
 .brand { display:flex; align-items:center; gap:14px; }
